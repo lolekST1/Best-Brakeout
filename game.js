@@ -10,7 +10,8 @@
   const H = 640;
 
   const canvas = document.getElementById('game');
-  const ctx = canvas.getContext('2d');
+  const ctx = canvas.getContext('2d', { alpha: false });
+  const post = NeonFX.createPost(document.getElementById('fx'));
 
   // ---------- DOM ----------
   const $score = document.getElementById('score');
@@ -36,18 +37,30 @@
   //  Responsywne skalowanie z zachowaniem proporcji + DPR
   // ============================================================
   let scale = 1;
+  let px = 1;       // piksele ekranu na jednostkę świata gry
+  let resScale = 1; // obniżane przez automatyczną jakość
   function resize() {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2) * resScale;
     const margin = 28;
     scale = Math.min((window.innerWidth - margin) / W, (window.innerHeight - margin) / H);
     canvas.style.width = (W * scale) + 'px';
     canvas.style.height = (H * scale) + 'px';
-    canvas.width = Math.round(W * scale * dpr);
-    canvas.height = Math.round(H * scale * dpr);
-    ctx.setTransform(scale * dpr, 0, 0, scale * dpr, 0, 0);
+    px = scale * dpr;
+    canvas.width = Math.round(W * px);
+    canvas.height = Math.round(H * px);
+    ctx.setTransform(px, 0, 0, px, 0, 0);
+    const fx = document.getElementById('fx').style;
+    fx.width = canvas.style.width; fx.height = canvas.style.height;
   }
   window.addEventListener('resize', resize);
   resize();
+
+  const quality = NeonFX.createQuality((q) => {
+    resScale = q.res; post.setEnabled(q.post); resize();
+  });
+  // systemowe „ogranicz animacje": słabsze wstrząsy, błyski i fale
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const motion = () => reducedMotion.matches ? 0.25 : 1;
 
   // ============================================================
   //  Audio — SFX syntezowane + muzyka w tle (Web Audio)
@@ -322,12 +335,6 @@
   }
 
   // ============================================================
-  //  Tło — gwiazdy paralaksy
-  // ============================================================
-  const stars = [];
-  for (let i = 0; i < 140; i++) stars.push({ x: rand(0, W), y: rand(0, H), z: rand(0.2, 1), r: rand(0.4, 1.8) });
-
-  // ============================================================
   //  Encje
   // ============================================================
   const paddle = { w: 130, h: 16, x: W / 2 - 65, y: H - 56, targetX: W / 2, vx: 0, glow: 0, squash: 0 };
@@ -337,6 +344,7 @@
 
   let bricks = [];
   let particles = [];
+  let shards = []; // odłamki rozbitych cegieł
   let powerups = [];
   let rockets = [];
   let floats = [];
@@ -345,6 +353,7 @@
   let shake = 0, flash = 0, flashHue = 320;
   let hitStop = 0, zoom = 1, bgEnergy = 0, gravity = 0; // juice + dynamiczne tło + grawitacja
   const isBossLevel = (lvl) => lvl % 5 === 0;
+  function shockwave(x, y, strength) { post.wave(x / W, y / H, strength * motion()); }
   function punch(z, hs) { zoom = Math.max(zoom, z); hitStop = Math.max(hitStop, hs); }
   let onBossDamaged = null, onBossDefeated = null; // hooki dla osiągnięć
 
@@ -546,6 +555,7 @@
   }
   function bombHit() {
     flash = 0.85; flashHue = 15; shake = 28; punch(1.06, 4);
+    shockwave(paddle.x + paddle.w / 2, paddle.y, 1.2);
     Audio.explode();
     for (let k = 0; k < 36; k++) burst(rand(paddle.x, paddle.x + paddle.w), paddle.y, rand(10, 40), 6, 1.6);
     lives--; updateHUD();
@@ -570,10 +580,34 @@
   // ============================================================
   //  Cząsteczki / floating text
   // ============================================================
+  const MAX_PARTICLES = 600, MAX_SHARDS = 200;
+  let nextSlot = 0;
+  function addParticle(p) {
+    if (particles.length < MAX_PARTICLES) particles.push(p);
+    else particles[nextSlot = (nextSlot + 1) % MAX_PARTICLES] = p; // pełno: nowa zastępuje którąś z obecnych
+  }
+  // cegła pęka na siatkę 4×2 z poprzesuwanymi wierzchołkami
+  function shatter(br, color) {
+    const nx = 4, ny = 2, cx = br.x + br.w / 2, cy = br.y + br.h / 2, grid = [];
+    for (let j = 0; j <= ny; j++) for (let i = 0; i <= nx; i++) grid.push({
+      x: br.x + (br.w * i) / nx + (i % nx ? rand(-5, 5) : 0),
+      y: br.y + (br.h * j) / ny + (j % ny ? rand(-4, 4) : 0)
+    });
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+      if (shards.length >= MAX_SHARDS) return;
+      const k = j * (nx + 1) + i, quad = [grid[k], grid[k + 1], grid[k + nx + 2], grid[k + nx + 1]];
+      const x = (quad[0].x + quad[2].x) / 2, y = (quad[0].y + quad[2].y) / 2;
+      shards.push({
+        x, y, pts: quad.map(q => [q.x - x, q.y - y]), color,
+        vx: (x - cx) * 0.09 + rand(-0.8, 0.8), vy: (y - cy) * 0.12 + rand(-2.4, 0.2),
+        rot: 0, vr: rand(-0.16, 0.16), life: 1, decay: rand(0.014, 0.026)
+      });
+    }
+  }
   function burst(x, y, hue, n = 14, power = 1) {
     for (let i = 0; i < n; i++) {
       const a = rand(0, TAU), sp = rand(1, 6) * power;
-      particles.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 1, life: 1, decay: rand(0.012, 0.03), r: rand(1.5, 4), hue: hue + rand(-25, 25) });
+      addParticle({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 1, life: 1, decay: rand(0.012, 0.03), r: rand(1.5, 4), hue: hue + rand(-25, 25) });
     }
   }
   function floatText(x, y, text, hue) { floats.push({ x, y, text, hue, life: 1, vy: -0.8 }); }
@@ -1109,7 +1143,7 @@
     timeLeft = cfg.time ? cfg.time * 60 : 0;
 
     score = 0; lives = cfg.lives + (ownsPerk('perk_life') ? 1 : 0); level = 1; combo = 0;
-    powerups = []; particles = []; floats = []; rockets = [];
+    powerups = []; particles = []; shards = []; floats = []; rockets = [];
     resetFX();
     paddle.w = 130;
     awaitingName = false;
@@ -1275,8 +1309,6 @@
   //  Update
   // ============================================================
   function update(dt) {
-    for (const s of stars) { s.y += s.z * 0.25 * dt; if (s.y > H) { s.y = 0; s.x = rand(0, W); } }
-
     shake *= 0.86; if (shake < 0.1) shake = 0;
     flash *= 0.9; if (flash < 0.01) flash = 0;
     paddle.glow *= 0.9;
@@ -1508,6 +1540,8 @@
     const hue = isMult ? 48 : (br.type === 'explosive' ? 18 : br.hue);
     floatText(br.x + br.w / 2, br.y, (isMult ? '★ +' : '+') + Math.round(pts), hue);
     burst(br.x + br.w / 2, br.y + br.h / 2, hue, isMult ? 30 : 20, 1.2);
+    const look = brickLook(br);
+    shatter(br, hsl(look.hue, look.sat, 58));
     shake = Math.min(shake + 3, 12);
     if (allowDrop) {
       if (isMult) spawnGood(br.x + br.w / 2, br.y + br.h / 2);
@@ -1524,6 +1558,7 @@
     shake = Math.min(shake + 8, 22); flash = Math.max(flash, 0.32); flashHue = 25;
     const cx = src.x + src.w / 2, cy = src.y + src.h / 2, radius = 80;
     burst(cx, cy, 25, 36, 1.9);
+    shockwave(cx, cy, 1);
     for (const br of bricks) {
       if (!br.alive || br === src || br.type === 'steel') continue;
       const bx = br.x + br.w / 2, by = br.y + br.h / 2;
@@ -1579,7 +1614,7 @@
     for (let i = bossShots.length - 1; i >= 0; i--) {
       const s = bossShots[i];
       s.x += s.vx * dt; s.y += s.vy * dt; s.spin += 0.2 * dt;
-      if (Math.random() < 0.5) particles.push({ x: s.x, y: s.y, vx: rand(-0.3, 0.3), vy: rand(-0.4, 0.6), life: 1, decay: 0.07, r: rand(1, 2.5), hue: 335 });
+      if (Math.random() < 0.5) addParticle({ x: s.x, y: s.y, vx: rand(-0.3, 0.3), vy: rand(-0.4, 0.6), life: 1, decay: 0.07, r: rand(1, 2.5), hue: 335 });
       if (s.y + s.r > paddle.y && s.y - s.r < paddle.y + paddle.h && s.x > paddle.x - s.r && s.x < paddle.x + paddle.w + s.r) {
         bossShots.splice(i, 1);
         flash = 0.7; flashHue = 335; shake = 20; Audio.explode();
@@ -1619,6 +1654,7 @@
     combo++; comboTimer = 90; showCombo();
     Audio.brick(combo);
     burst(px, py, boss.hue, 12, 1.1);
+    shockwave(px, py, 0.4);
     shake = Math.min(shake + 2, 12);
     addScore(45 * dmg);
     onBossDamaged && onBossDamaged(dmg);
@@ -1632,6 +1668,7 @@
     floatText(boss.x, boss.y, '★ BOSS +' + bonus, boss.hue);
     shake = 28; flash = 0.6; flashHue = 330; punch(1.09, 9);
     for (let k = 0; k < 64; k++) burst(boss.x + rand(-boss.w / 2, boss.w / 2), boss.y + rand(-boss.h / 2, boss.h / 2), rand(300, 360), 6, 1.9);
+    shockwave(boss.x, boss.y, 1.8);
     Audio.explode(); Audio.win();
     onBossDefeated && onBossDefeated();
   }
@@ -1646,7 +1683,7 @@
     for (let i = rockets.length - 1; i >= 0; i--) {
       const r = rockets[i];
       r.y += r.vy * dt;
-      particles.push({ x: r.x, y: r.y + 8, vx: rand(-0.4, 0.4), vy: rand(1, 2.5), life: 1, decay: 0.08, r: rand(1.5, 3), hue: rand(20, 50) });
+      addParticle({ x: r.x, y: r.y + 8, vx: rand(-0.4, 0.4), vy: rand(1, 2.5), life: 1, decay: 0.08, r: rand(1.5, 3), hue: rand(20, 50) });
       let hit = false;
       for (const br of bricks) {
         if (!br.alive) continue;
@@ -1669,7 +1706,13 @@
       const p = particles[i];
       p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 0.12 * dt; p.vx *= 0.99;
       p.life -= p.decay * dt;
-      if (p.life <= 0) particles.splice(i, 1);
+      if (p.life <= 0) { particles[i] = particles[particles.length - 1]; particles.pop(); }
+    }
+    for (let i = shards.length - 1; i >= 0; i--) {
+      const f = shards[i];
+      f.x += f.vx * dt; f.y += f.vy * dt; f.vy += 0.2 * dt; f.rot += f.vr * dt;
+      f.life -= f.decay * dt;
+      if (f.life <= 0) { shards[i] = shards[shards.length - 1]; shards.pop(); }
     }
   }
   function updateFloats(dt) {
@@ -1682,21 +1725,25 @@
   // ============================================================
   //  Render
   // ============================================================
-  function render(time) {
+  function render(time, dt) {
+    const calm = motion();
+    ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
     ctx.save();
-    if (zoom > 1.001) { ctx.translate(W / 2, H / 2); ctx.scale(zoom, zoom); ctx.translate(-W / 2, -H / 2); }
-    if (shake > 0.2) ctx.translate(rand(-shake, shake), rand(-shake, shake));
-    ctx.clearRect(-60, -60, W + 120, H + 120);
+    if (zoom > 1.001) { const z = 1 + (zoom - 1) * calm; ctx.translate(W / 2, H / 2); ctx.scale(z, z); ctx.translate(-W / 2, -H / 2); }
+    const jolt = shake * calm;
+    if (jolt > 0.2) ctx.translate(rand(-jolt, jolt), rand(-jolt, jolt));
 
-    drawBackground(time);
+    drawBackground(time * calm);
     drawShield(time);
     drawBricks();
+    drawBallLight();
     drawBoss(time);
     drawBossShots();
     drawPowerups();
     drawRockets();
     drawPaddle();
     drawBalls();
+    drawShards();
     drawParticles();
     drawFloats();
     drawActiveFX();
@@ -1707,7 +1754,7 @@
 
     if (flash > 0.01) {
       ctx.save();
-      ctx.fillStyle = hsl(flashHue, 100, 55, flash * 0.5);
+      ctx.fillStyle = hsl(flashHue, 100, 55, flash * 0.5 * calm);
       ctx.fillRect(0, 0, W, H);
       ctx.restore();
     }
@@ -1716,15 +1763,19 @@
     if (T.scan || T.tint) {
       ctx.save();
       if (T.tint) { ctx.fillStyle = T.tint; ctx.fillRect(0, 0, W, H); }
-      if (T.scan) {
+      if (T.scan && !post.active) { // z WebGL linie rysuje shader
         ctx.fillStyle = 'rgba(0,0,0,0.18)';
         for (let y = 0; y < H; y += 3) ctx.fillRect(0, y, W, 1.4);
       }
       ctx.restore();
     }
+
+    post.render(canvas, { dt, crt: T.scan, split: clamp(shake / 28, 0, 1) * calm });
   }
 
   function drawBackground(time) {
+    NeonScenery.draw(ctx, themeKey, T, W, H, px, time, bgEnergy);
+
     const g = ctx.createRadialGradient(W / 2, -60, 40, W / 2, H * 0.3, W);
     // mgławica reaguje na energię combo (dynamiczne tło)
     const pulse = 0.12 + Math.sin(time * 0.0006) * 0.04 + bgEnergy * 0.22;
@@ -1746,17 +1797,6 @@
       }
       ctx.restore();
     }
-
-    const starBoost = 1 + bgEnergy * 1.5;
-    for (const s of stars) {
-      ctx.globalAlpha = 0.3 + s.z * 0.6;
-      ctx.fillStyle = s.z > 0.7 ? T.stars[0] : T.stars[1];
-      ctx.beginPath(); ctx.arc(s.x, s.y, s.r * s.z * starBoost, 0, TAU); ctx.fill();
-    }
-    ctx.globalAlpha = 1;
-
-    ctx.strokeStyle = T.grid; ctx.lineWidth = 1;
-    for (let x = 0; x <= W; x += 44) { ctx.beginPath(); ctx.moveTo(x, H * 0.8); ctx.lineTo(W / 2 + (x - W / 2) * 2.2, H); ctx.stroke(); }
   }
 
   function drawShield(time) {
@@ -1826,58 +1866,167 @@
     }
   }
 
+  // ---------- Gotowe obrazki (rysowane raz, potem kopiowane) ----------
+  const SPRITE_PAD = 24;
+  let sprites = new Map(), spritesPx = 0;
+  function sprite(key, w, h, draw) {
+    if (spritesPx !== px || sprites.size > 500) { sprites = new Map(); spritesPx = px; }
+    let cv = sprites.get(key);
+    if (!cv) {
+      cv = document.createElement('canvas');
+      cv.width = Math.ceil(w * px); cv.height = Math.ceil(h * px);
+      const c = cv.getContext('2d');
+      c.scale(px, px);
+      draw(c);
+      sprites.set(key, cv);
+    }
+    return cv;
+  }
+  // miękka kula światła; core = biały środek (iskry), bez niego samo światło
+  function glowSprite(hue, core) {
+    const h = ((Math.round(hue / 15) * 15) % 360 + 360) % 360;
+    return sprite('glow' + h + core, 64, 64, (c) => {
+      const g = c.createRadialGradient(32, 32, 0, 32, 32, 32);
+      if (core) { g.addColorStop(0, hsl(h, 100, 88)); g.addColorStop(0.3, hsl(h, 100, 65)); g.addColorStop(0.5, hsl(h, 100, 60, 0.25)); }
+      else { g.addColorStop(0, hsl(h, 100, 70, 0.9)); g.addColorStop(0.45, hsl(h, 100, 60, 0.3)); }
+      g.addColorStop(1, hsl(h, 100, 60, 0));
+      c.fillStyle = g; c.fillRect(0, 0, 64, 64);
+    });
+  }
+
+  function brickLook(br) {
+    if (br.type === 'steel') return { hue: 210, sat: 18 };
+    if (br.type === 'explosive') return { hue: 18, sat: 92 };
+    if (br.type === 'regen') return { hue: 135, sat: 92 };
+    if (br.type === 'multiplier') return { hue: 48, sat: 100 };
+    const bc = T.brick(br.hue); // zwykłe/ruchome wg motywu
+    return { hue: bc.h, sat: bc.s };
+  }
+
+  function brickSprite(br) {
+    const { hue, sat } = brickLook(br);
+    const damage = Math.ceil((1 - Math.min(br.hp, br.maxHp) / br.maxHp) * 4); // 0..4
+    const armor = Math.min(br.hp - 1, 3);
+    const variant = damage ? Math.round(br.originX + br.y) % 4 : 0;
+    const key = [br.type, Math.round(hue), sat, damage, armor, variant, br.w, br.h].join('|');
+    return sprite(key, br.w + SPRITE_PAD * 2, br.h + SPRITE_PAD * 2, (c) => {
+      c.translate(SPRITE_PAD, SPRITE_PAD);
+      paintBrick(c, br, hue, sat, damage, armor, variant);
+    });
+  }
+
+  function paintBrick(c, br, hue, sat, damage, armor, variant) {
+    const w = br.w, h = br.h, steel = br.type === 'steel';
+    const lum = 63 - damage * 4;
+    const grad = c.createLinearGradient(0, 0, 0, h);
+    if (steel) { grad.addColorStop(0, '#e6eef6'); grad.addColorStop(0.5, '#8a99ab'); grad.addColorStop(1, '#566273'); }
+    else { grad.addColorStop(0, hsl(hue, sat, lum + 10)); grad.addColorStop(1, hsl(hue, sat - 6, lum - 14)); }
+    c.shadowColor = steel ? '#9fb4c8' : hsl(hue, 100, 60);
+    c.shadowBlur = (steel ? 8 : 12) * px; // shadowBlur nie podlega skali canvasa
+    c.fillStyle = grad; roundRect(0, 0, w, h, 5, c); c.fill();
+    c.shadowBlur = 0;
+    c.strokeStyle = steel ? 'rgba(255,255,255,0.55)' : hsl(hue, 100, 78, 0.9); c.lineWidth = 1.4;
+    roundRect(0.7, 0.7, w - 1.4, h - 1.4, 4, c); c.stroke();
+    if (steel) {
+      c.fillStyle = 'rgba(20,28,40,0.65)';
+      for (const rx of [6, w - 6]) for (const ry of [6, h - 6]) { c.beginPath(); c.arc(rx, ry, 1.8, 0, TAU); c.fill(); }
+      return;
+    }
+    c.fillStyle = 'rgba(255,255,255,0.22)';
+    roundRect(3, 2, w - 6, h * 0.34, 3, c); c.fill();
+
+    // pancerz: im więcej trafień zostało, tym grubsza wewnętrzna rama
+    if (armor > 0) {
+      const t = 0.8 + armor * 0.8;
+      c.strokeStyle = hsl(hue, 70, 20, 0.6); c.lineWidth = t;
+      roundRect(3 + t / 2, 3 + t / 2, w - 6 - t, h - 6 - t, 3, c); c.stroke();
+    }
+    if (damage) paintCracks(c, w, h, damage, variant);
+
+    const icon = { explosive: '💥', multiplier: '★', regen: '♻', moving: '↔' }[br.type];
+    if (icon) {
+      c.textAlign = 'center'; c.textBaseline = 'middle';
+      c.fillStyle = br.type === 'multiplier' ? '#3a2a00' : 'rgba(255,255,255,0.9)';
+      c.font = br.type === 'multiplier' ? 'bold 17px Orbitron, sans-serif' : '16px Rajdhani, sans-serif';
+      c.fillText(icon, w / 2, h / 2 + 1);
+    }
+  }
+
+  // Rysy wychodzą z jednego punktu; stały seed = kolejne trafienie dokłada nowe do starych
+  function paintCracks(c, w, h, damage, variant) {
+    const r = mulberry32(variant * 97 + 11);
+    const ox = w * (0.3 + r() * 0.4), oy = h * (0.35 + r() * 0.3), turn = r() * TAU;
+    c.save();
+    roundRect(0, 0, w, h, 5, c); c.clip();
+    c.lineJoin = 'round';
+    const path = new Path2D();
+    for (let i = 0; i < damage * 2 + 1; i++) {
+      let a = turn + i * 2.4, x = ox, y = oy;
+      path.moveTo(x, y);
+      for (let k = 0; k < 6; k++) {
+        a += (r() - 0.5) * 1.1;
+        x += Math.cos(a) * w * 0.12; y += Math.sin(a) * h * 0.22;
+        path.lineTo(x, y);
+      }
+    }
+    c.translate(0.8, 0.8); c.strokeStyle = 'rgba(255,255,255,0.45)'; c.lineWidth = 1; c.stroke(path);
+    c.translate(-0.8, -0.8); c.strokeStyle = 'rgba(8,2,22,0.85)'; c.lineWidth = 1.5; c.stroke(path);
+    c.restore();
+  }
+
   function drawBricks() {
     for (const br of bricks) {
       if (!br.alive) continue;
       const hit = br.hit; br.hit *= 0.85;
-      const cxp = br.x + br.w / 2, cyp = br.y + br.h / 2;
+      const pulse = (br.type === 'multiplier' || br.type === 'explosive') ? 0.2 + Math.sin(br.pulse) * 0.2 : 0;
+      const extra = Math.min(1, pulse + hit * 0.6 + br.heal * 0.8);
+      if (extra > 0.02) {
+        ctx.globalAlpha = extra;
+        ctx.drawImage(glowSprite(brickLook(br).hue, false), br.x - 26, br.y - 26, br.w + 52, br.h + 52);
+        ctx.globalAlpha = 1;
+      }
+      ctx.drawImage(brickSprite(br), br.x - SPRITE_PAD, br.y - SPRITE_PAD, br.w + SPRITE_PAD * 2, br.h + SPRITE_PAD * 2);
+      if (hit > 0.03) {
+        ctx.fillStyle = `rgba(255,255,255,${hit * 0.6})`;
+        roundRect(br.x, br.y, br.w, br.h, 5); ctx.fill();
+      }
+    }
+  }
+
+  // Piłka oświetla cegły w pobliżu (światło przycięte do ich kształtu)
+  const LIGHT_R = 105;
+  const ballHue = () => { const bs = ballStyle(); return FX.fireball > 0 ? 25 : (bs ? bs.trail : T.ballTrail); };
+  function drawBallLight() {
+    const light = glowSprite(ballHue(), false);
+    for (const b of balls.slice(0, 6)) {
       ctx.save();
-
-      // ---- STALOWA (metaliczna, nity) ----
-      if (br.type === 'steel') {
-        ctx.shadowColor = '#9fb4c8'; ctx.shadowBlur = 8 + hit * 16;
-        const g = ctx.createLinearGradient(br.x, br.y, br.x, br.y + br.h);
-        g.addColorStop(0, '#e6eef6'); g.addColorStop(0.5, '#8a99ab'); g.addColorStop(1, '#566273');
-        ctx.fillStyle = g; roundRect(br.x, br.y, br.w, br.h, 5); ctx.fill();
-        ctx.shadowBlur = 0;
-        ctx.strokeStyle = 'rgba(255,255,255,0.55)'; ctx.lineWidth = 1.2;
-        roundRect(br.x + 0.7, br.y + 0.7, br.w - 1.4, br.h - 1.4, 4); ctx.stroke();
-        ctx.fillStyle = 'rgba(20,28,40,0.65)';
-        for (const rx of [br.x + 6, br.x + br.w - 6])
-          for (const ry of [br.y + 6, br.y + br.h - 6]) { ctx.beginPath(); ctx.arc(rx, ry, 1.8, 0, TAU); ctx.fill(); }
-        ctx.restore(); continue;
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = 0.16;
+      ctx.drawImage(light, b.x - LIGHT_R, b.y - LIGHT_R, LIGHT_R * 2, LIGHT_R * 2);
+      ctx.beginPath();
+      let any = false;
+      for (const br of bricks) {
+        if (!br.alive) continue;
+        const dx = b.x - clamp(b.x, br.x, br.x + br.w), dy = b.y - clamp(b.y, br.y, br.y + br.h);
+        if (dx * dx + dy * dy < LIGHT_R * LIGHT_R) { ctx.rect(br.x, br.y, br.w, br.h); any = true; }
       }
-
-      // ---- pozostałe typy ----
-      let hue, sat;
-      if (br.type === 'explosive') { hue = 18; sat = 92; }
-      else if (br.type === 'regen') { hue = 135; sat = 92; }
-      else if (br.type === 'multiplier') { hue = 48; sat = 100; }
-      else { const bc = T.brick(br.hue); hue = bc.h; sat = bc.s; } // zwykłe/ruchome wg motywu
-      const lum = 45 + (Math.min(br.hp, br.maxHp) / br.maxHp) * 18;
-      const healGlow = br.heal > 0 ? br.heal * 26 : 0;
-      const pulseGlow = (br.type === 'multiplier' || br.type === 'explosive') ? 5 + Math.sin(br.pulse) * 5 : 0;
-
-      ctx.shadowColor = hsl(hue, 100, 60); ctx.shadowBlur = 14 + hit * 16 + pulseGlow + healGlow;
-      const grad = ctx.createLinearGradient(br.x, br.y, br.x, br.y + br.h);
-      grad.addColorStop(0, hsl(hue, sat, lum + 14 + hit * 30 + healGlow * 0.4));
-      grad.addColorStop(1, hsl(hue, sat - 6, lum - 6));
-      ctx.fillStyle = grad; roundRect(br.x, br.y, br.w, br.h, 5); ctx.fill();
-      ctx.shadowBlur = 0;
-      ctx.strokeStyle = hsl(hue, 100, 78, 0.9); ctx.lineWidth = 1.4;
-      roundRect(br.x + 0.7, br.y + 0.7, br.w - 1.4, br.h - 1.4, 4); ctx.stroke();
-      ctx.fillStyle = 'rgba(255,255,255,0.22)';
-      roundRect(br.x + 3, br.y + 2, br.w - 6, br.h * 0.34, 3); ctx.fill();
-
-      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      if (br.type === 'explosive') { ctx.font = '13px Rajdhani, sans-serif'; ctx.fillText('💥', cxp, cyp + 1); }
-      else if (br.type === 'multiplier') { ctx.fillStyle = '#3a2a00'; ctx.font = 'bold 15px Orbitron, sans-serif'; ctx.fillText('★', cxp, cyp + 1); }
-      else if (br.type === 'regen') { ctx.fillStyle = 'rgba(255,255,255,0.9)'; ctx.font = '13px Rajdhani, sans-serif'; ctx.fillText('♻', cxp, cyp + 1); }
-      else if (br.type === 'moving') { ctx.fillStyle = 'rgba(255,255,255,0.85)'; ctx.font = '13px Rajdhani, sans-serif'; ctx.fillText('↔', cxp, cyp + 1); }
-      else if (br.maxHp > 1) {
-        ctx.fillStyle = 'rgba(255,255,255,0.85)';
-        for (let d = 0; d < br.hp; d++) { ctx.beginPath(); ctx.arc(cxp + (d - (br.hp - 1) / 2) * 7, br.y + br.h - 5, 1.6, 0, TAU); ctx.fill(); }
+      if (any) {
+        ctx.clip(); ctx.globalAlpha = 0.7;
+        ctx.drawImage(light, b.x - LIGHT_R, b.y - LIGHT_R, LIGHT_R * 2, LIGHT_R * 2);
       }
+      ctx.restore();
+    }
+  }
+
+  function drawShards() {
+    for (const f of shards) {
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, f.life * 1.6);
+      ctx.translate(f.x, f.y); ctx.rotate(f.rot);
+      ctx.fillStyle = f.color; ctx.strokeStyle = 'rgba(255,255,255,0.45)'; ctx.lineWidth = 0.8;
+      ctx.beginPath();
+      f.pts.forEach((p, i) => ctx[i ? 'lineTo' : 'moveTo'](p[0], p[1]));
+      ctx.closePath(); ctx.fill(); ctx.stroke();
       ctx.restore();
     }
   }
@@ -1901,6 +2050,17 @@
     ctx.shadowBlur = 0;
     ctx.fillStyle = `rgba(255,255,255,${0.5 + paddle.glow * 0.4})`;
     roundRect(x + 6, y + 3, w - 12, 3, 2); ctx.fill();
+    // odbicie nadlatującej piłki
+    const shine = glowSprite(ballHue(), true);
+    for (const b of balls) {
+      const near = 1 - (y - b.y) / 240;
+      if (near <= 0 || near > 1 || b.x < x - 20 || b.x > x + w + 20) continue;
+      ctx.save();
+      roundRect(x, y, w, h, h / 2); ctx.clip();
+      ctx.globalAlpha = near * near;
+      ctx.drawImage(shine, b.x - 34, y - 6, 68, h + 12);
+      ctx.restore();
+    }
     // wyrzutnie rakiet
     if (FX.rockets > 0) {
       ctx.fillStyle = '#ffd86b'; ctx.shadowColor = '#ffd86b'; ctx.shadowBlur = 10;
@@ -1912,18 +2072,36 @@
     ctx.restore();
   }
 
+  // Wstęga zwężająca się ku ogonowi; from = od której części śladu zaczyna
+  function ribbon(b, from, width, color) {
+    const pts = b.trail.slice(Math.floor(b.trail.length * from));
+    const n = pts.length - 1;
+    if (n < 2) return;
+    const left = [], right = [];
+    let nx = 0, ny = 0;
+    for (let i = 0; i <= n; i++) {
+      const p = pts[Math.max(0, i - 1)], q = pts[Math.min(n, i + 1)];
+      const dx = q.x - p.x, dy = q.y - p.y, len = Math.hypot(dx, dy);
+      if (len > 0.01) { nx = -dy / len; ny = dx / len; }
+      const r = b.r * width * (i / n);
+      left.push([pts[i].x + nx * r, pts[i].y + ny * r]);
+      right.push([pts[i].x - nx * r, pts[i].y - ny * r]);
+    }
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    left.concat(right.reverse()).forEach((p, i) => ctx[i ? 'lineTo' : 'moveTo'](p[0], p[1]));
+    ctx.closePath(); ctx.fill();
+  }
+
   function drawBalls() {
     const bs = ballStyle();
     const bCols = bs ? bs.ball : T.ball, bGlow = bs ? bs.glow : T.ballGlow, bTrail = bs ? bs.trail : T.ballTrail;
     for (const b of balls) {
       const fire = FX.fireball > 0;
-      for (let i = 0; i < b.trail.length; i++) {
-        const t = b.trail[i], a = i / b.trail.length;
-        ctx.globalAlpha = a * 0.5;
-        ctx.fillStyle = fire ? hsl(20 + i * 3, 100, 60) : hsl(bTrail + i * 4, 100, 65);
-        ctx.beginPath(); ctx.arc(t.x, t.y, b.r * a * 0.9, 0, TAU); ctx.fill();
-      }
-      ctx.globalAlpha = 1;
+      const hue = fire ? 22 : bTrail;
+      ribbon(b, 0, 0.95, hsl(hue, 100, 58, 0.32));
+      ribbon(b, 0.3, 0.7, hsl(hue + 12, 100, 66, 0.4));
+      ribbon(b, 0.55, 0.4, 'rgba(255,255,255,0.45)');
       ctx.save();
       ctx.shadowColor = fire ? '#ffae42' : bGlow; ctx.shadowBlur = 24;
       const g = ctx.createRadialGradient(b.x - 2, b.y - 2, 1, b.x, b.y, b.r);
@@ -1991,8 +2169,8 @@
     ctx.globalCompositeOperation = 'lighter';
     for (const p of particles) {
       ctx.globalAlpha = Math.max(0, p.life);
-      ctx.fillStyle = hsl(p.hue, 100, 65);
-      ctx.beginPath(); ctx.arc(p.x, p.y, p.r * p.life, 0, TAU); ctx.fill();
+      const d = p.r * p.life * 5;
+      ctx.drawImage(glowSprite(p.hue, true), p.x - d / 2, p.y - d / 2, d, d);
     }
     ctx.restore();
     ctx.globalAlpha = 1;
@@ -2070,15 +2248,15 @@
     ctx.restore();
   }
 
-  function roundRect(x, y, w, h, r) {
+  function roundRect(x, y, w, h, r, c = ctx) {
     r = Math.min(r, w / 2, h / 2);
-    ctx.beginPath();
-    ctx.moveTo(x + r, y);
-    ctx.arcTo(x + w, y, x + w, y + h, r);
-    ctx.arcTo(x + w, y + h, x, y + h, r);
-    ctx.arcTo(x, y + h, x, y, r);
-    ctx.arcTo(x, y, x + w, y, r);
-    ctx.closePath();
+    c.beginPath();
+    c.moveTo(x + r, y);
+    c.arcTo(x + w, y, x + w, y + h, r);
+    c.arcTo(x + w, y + h, x, y + h, r);
+    c.arcTo(x, y + h, x, y, r);
+    c.arcTo(x, y, x + w, y, r);
+    c.closePath();
   }
 
   // ============================================================
@@ -2086,17 +2264,18 @@
   // ============================================================
   let last = performance.now();
   function loop(now) {
+    if (state === State.PLAYING) quality.sample(now - last);
     let dt = (now - last) / 16.667; last = now;
     dt = Math.min(dt, 2.5);
     zoom += (1 - zoom) * 0.18; // wygaszanie "punch zoom"
-    if (hitStop > 0) { hitStop -= dt; render(now); requestAnimationFrame(loop); return; }
+    if (hitStop > 0) { hitStop -= dt; render(now, dt); requestAnimationFrame(loop); return; }
     if (state === State.LEVELCLEAR) {
       levelClearTimer -= dt; updateParticles(dt);
       if (levelClearTimer <= 0) nextLevel();
     } else if (state !== State.PAUSED) {
       update(dt);
     }
-    render(now);
+    render(now, dt);
     requestAnimationFrame(loop);
   }
 

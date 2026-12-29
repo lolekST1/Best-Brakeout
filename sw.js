@@ -1,7 +1,7 @@
 /* Service worker — offline cache dla NEON BREAKOUT (PWA) */
-const CACHE = 'neon-breakout-v5';
+const CACHE = 'neon-breakout-v6';
 const ASSETS = [
-  './', './index.html', './style.css', './game.js',
+  './', './index.html', './style.css', './scenery.js', './fx.js', './game.js',
   './manifest.webmanifest', './icon.svg'
 ];
 

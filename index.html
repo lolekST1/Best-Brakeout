@@ -19,6 +19,7 @@
 <body>
   <div id="game-shell">
     <canvas id="game"></canvas>
+    <canvas id="fx" aria-hidden="true"></canvas>
 
     <!-- HUD -->
     <div id="hud">
@@ -150,6 +151,8 @@
     </div>
   </div>
 
+  <script src="scenery.js"></script>
+  <script src="fx.js"></script>
   <script src="game.js"></script>
   <script>
     if ('serviceWorker' in navigator) {

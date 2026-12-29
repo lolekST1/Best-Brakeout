@@ -1,7 +1,7 @@
 # 🎮 NEON BREAKOUT
 
 Najbardziej **wypasiona wizualnie** wersja klasycznej gry Breakout / Arkanoid.
-Czysty HTML5 Canvas + JavaScript, **zero zależności**, zero buildu — po prostu otwórz i graj.
+HTML5 Canvas + WebGL2 + JavaScript, **zero zależności**, zero buildu — po prostu otwórz i graj.
 
 ![tech](https://img.shields.io/badge/Canvas2D-vanilla_JS-00f0ff) ![deps](https://img.shields.io/badge/dependencies-0-ff00e6)
 
@@ -15,7 +15,8 @@ Czysty HTML5 Canvas + JavaScript, **zero zależności**, zero buildu — po pros
 
 ## ✨ Co czyni ją wypasioną
 
-- 🌈 **Neonowa estetyka** — świecące cegły z gradientami, bloom przez `shadowBlur`, paleta cyan→magenta
+- 🌈 **Neonowa estetyka** — świecące cegły, bloom w shaderach WebGL2, paleta cyan→magenta
+- 🌊 **Fale uderzeniowe** po wybuchach i trafieniach bossa, pękające cegły i odłamki
 - 💥 **Cząsteczki** — eksplozje przy rozbiciu cegieł, iskry przy odbiciach, tryb mieszania `lighter`
 - 🌠 **Świecący ogon piłki** i animowane tło z paralaksą gwiazd oraz pulsującą mgławicą
 - 📳 **Screen shake** i błyski przy utracie życia / wielkich trafieniach
@@ -71,7 +72,7 @@ Pojawiają się losowo, a ich częstotliwość rośnie wraz z poziomem:
 
 ### 🎨 Motywy / skórki
 
-Cztery style do wyboru z menu (zapamiętywane): **NEON**, **VAPORWAVE**, **CRT RETRO** (ze scanline), **MATRIX** (zielony monochrom + scanline). Motyw zmienia tło, gwiazdy, paletkę, piłkę, akcenty i kolory cegieł.
+Cztery style do wyboru z menu (zapamiętywane): **NEON**, **VAPORWAVE**, **CRT RETRO** (radar, wypukły ekran), **MATRIX** (deszcz znaków, wypukły ekran). Motyw zmienia tło, gwiazdy, paletkę, piłkę, akcenty i kolory cegieł.
 
 ### 👹 Boss co 5. poziom
 
@@ -140,6 +141,8 @@ python3 -m http.server 8000
 index.html   — szkielet, HUD, ekrany overlay
 style.css    — neonowy styl, animacje, glitch, glow
 game.js      — silnik gry: fizyka, kolizje, cząsteczki, audio, poziomy
+scenery.js   — tła motywów
+fx.js        — shadery WebGL2 i automatyczna jakość
 ```
 
 Miłej zabawy! 🌟

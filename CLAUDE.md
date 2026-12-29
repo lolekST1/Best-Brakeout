@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project overview
 
-"Neon Breakout" — a heavily featured Breakout/Arkanoid clone. Pure HTML5 Canvas + vanilla JavaScript, zero dependencies, zero build step. Deployed on GitHub Pages.
+"Neon Breakout" — a heavily featured Breakout/Arkanoid clone. HTML5 Canvas 2D + a WebGL2 post-processing layer, vanilla JavaScript, zero dependencies, zero build step. Deployed on GitHub Pages.
 
 Live: https://lolekst1.github.io/Best-Brakeout/
 
@@ -15,23 +15,26 @@ python3 -m http.server 8000
 # open http://localhost:8000
 ```
 
-Opening `index.html` directly from the filesystem also works (no CDN dependencies). The service worker (`sw.js`) enables offline play.
+Opening `index.html` directly from the filesystem also works (only the Google Fonts come from the network). The service worker (`sw.js`) enables offline play.
 
 ## File structure
 
 ```
 index.html   — page shell, HUD elements, overlay screens, all DOM
 style.css    — neon aesthetic, animations, glow, glitch effects
-game.js      — entire game engine (2006 lines): physics, rendering, audio, levels
+game.js      — game engine: physics, 2D rendering, audio, levels
+scenery.js  — theme backgrounds (static layer cached, only moving parts drawn per frame)
+fx.js       — WebGL2 post-processing on #fx (bloom, CRT, shockwaves) + automatic quality
+tests/      — node tests/quality.test.js
 sw.js        — service worker (PWA / offline)
 manifest.webmanifest — PWA metadata
 ```
 
-All game logic lives in a single IIFE in `game.js`. There is no module system.
+All game logic lives in a single IIFE in `game.js`. There is no module system; `scenery.js` and `fx.js` load first and expose the globals `NeonScenery` and `NeonFX`. A new file must be listed in `sw.js` ASSETS, and `CACHE` in `sw.js` must be bumped on every release (it is cache-first).
 
 ## Architecture (game.js)
 
-The canvas is scaled responsively with DPR support via `resize()`. Logical world size is `W=880 × H=640`.
+The canvas is scaled responsively with DPR support via `resize()`. Logical world size is `W=880 × H=640`. The game draws to `#game`; `#fx` shows the processed copy on top and hides itself when WebGL2 is missing or quality drops. Bricks and particles are cached sprites (`sprite()`), so keep `shadowBlur` out of per-brick code.
 
 **Major sections (in order):**
 

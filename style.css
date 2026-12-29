@@ -41,6 +41,13 @@ html, body {
   touch-action: none;
 }
 
+/* Obraz po obróbce WebGL, dokładnie nad #game (flex centruje oba); klikanie trafia w #game */
+#fx {
+  position: absolute;
+  pointer-events: none;
+  border-radius: 14px;
+}
+
 /* ---------- HUD ---------- */
 #hud {
   position: absolute;
